@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cost per reliable agent task</title>
+<style>
+  :root {
+    --bg: #0b0b0d; --card: #141417; --line: #2a2a30;
+    --text: #ece9e2; --muted: #9d998f; --gold: #d9ae5f; --gold-soft: rgba(217,174,95,.12);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 32px 16px 48px; }
+  h1 { margin: 0 0 4px; font-size: 1.8rem; line-height: 1.2; }
+  h2 { margin: 0 0 12px; font-size: .8rem; color: var(--gold); text-transform: uppercase; letter-spacing: .08em; }
+  p { margin: 0; }
+  .muted { color: var(--muted); }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-top: 16px; }
+  .presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  button { font: inherit; color: var(--text); background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 12px; text-align: left; cursor: pointer; }
+  button:hover { border-color: var(--gold); }
+  button[aria-pressed="true"] { border-color: var(--gold); background: var(--gold-soft); }
+  button strong { display: block; }
+  button span { color: var(--muted); font-size: .85rem; }
+  .field { display: grid; grid-template-columns: 1fr 120px; gap: 4px 16px; align-items: center; margin-top: 16px; }
+  .field label { grid-column: 1 / -1; }
+  .tag { display: inline-block; margin-left: 8px; padding: 0 8px; border-radius: 99px; font-size: .72rem; border: 1px solid var(--line); color: var(--muted); }
+  .tag.published { border-color: var(--gold); color: var(--gold); }
+  input { font: inherit; accent-color: var(--gold); width: 100%; min-width: 0; }
+  input[type=number] { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+  .outputs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .stat { border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+  .stat b { display: block; font-size: 1.8rem; color: var(--gold); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .stat span { color: var(--muted); font-size: .85rem; }
+  #verdict { margin-top: 14px; padding: 14px 16px; border-left: 3px solid var(--gold); background: var(--gold-soft); border-radius: 0 8px 8px 0; }
+  #verdict strong { display: block; font-size: 1.1rem; }
+  footer { margin-top: 16px; font-size: .85rem; color: var(--muted); }
+  footer p { margin-top: 6px; }
+  @media (max-width: 600px) { .presets, .outputs { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Cost per reliable agent task</h1>
+  <p class="muted">A cheap attempt is not cheap if it often fails. Divide what you pay by how often the agent gets it right.</p>
+
+  <section>
+    <h2>Presets: published benchmark data (Zapier AutomationBench)</h2>
+    <div class="presets" id="presets"></div>
+  </section>
+
+  <section>
+    <h2>Inputs</h2>
+    <div class="field">
+      <label for="cost">Cost per attempt (USD)<span class="tag" id="costTag"></span></label>
+      <input type="range" id="costRange" min="0.01" max="5" step="0.01" aria-label="Cost per attempt slider">
+      <input type="number" id="cost" min="0.01" step="0.01">
+    </div>
+    <div class="field">
+      <label for="rate">Pass-all-5 rate (%)<span class="tag" id="rateTag"></span></label>
+      <input type="range" id="rateRange" min="1" max="100" step="1" aria-label="Pass-all-5 rate slider">
+      <input type="number" id="rate" min="1" max="100" step="1">
+    </div>
+    <div class="field">
+      <label for="tasks">Tasks per day (one attempt each)<span class="tag">Demo input</span></label>
+      <input type="range" id="tasksRange" min="1" max="10000" step="1" aria-label="Tasks per day slider">
+      <input type="number" id="tasks" min="1" step="1">
+    </div>
+  </section>
+
+  <section>
+    <h2>Results</h2>
+    <div class="outputs">
+      <div class="stat"><span>Cost per reliable completion</span><b id="perReliable"></b></div>
+      <div class="stat"><span>Daily spend</span><b id="spend"></b></div>
+      <div class="stat"><span>Reliable completions per day</span><b id="completions"></b></div>
+    </div>
+    <div id="verdict" aria-live="polite"></div>
+  </section>
+
+  <footer>
+    <p><b>Formula:</b> cost per reliable completion = cost per attempt &divide; pass rate.</p>
+    <p><b>Data:</b> preset cost and pass-all-5 figures are published Zapier AutomationBench data. Anything you change is a demo input, not a benchmark result.</p>
+    <p><b>Caveat:</b> pass-all-5 means a task passed in all five runs. Using it as the success rate of one attempt is a deliberately strict reliability proxy, not a measured retry cost.</p>
+  </footer>
+</main>
+
+<script>
+"use strict";
+/*
+  Hand check (tasks = 100 per day):
+  Hydrogen high: 0.64 / 0.44 = 1.4545  -> $1.45 | spend 100 * 0.64 = $64 | done 100 * 0.44 = 44
+  Helium high:   0.52 / 0.48 = 1.0833  -> $1.08 | spend 100 * 0.52 = $52 | done 100 * 0.48 = 48
+  Helium xhigh:  0.83 / 0.52 = 1.5962  -> $1.60 | spend 100 * 0.83 = $83 | done 100 * 0.52 = 52
+  Versus Helium high, cost per reliable completion:
+  Hydrogen high: 1.4545 / 1.0833 = 1.3427 -> 34.3% more
+  Helium xhigh:  1.5962 / 1.0833 = 1.4734 -> 47.3% more
+  xhigh marginal: ($83 - $52) / (52 - 48) = $7.75 per extra reliable completion
+*/
+const PRESETS = [
+  { id: "hydrogen-high", name: "Gemini Hydrogen high", cost: 0.64, rate: 44 },
+  { id: "helium-high",   name: "Gemini Helium high",   cost: 0.52, rate: 48 },
+  { id: "helium-xhigh",  name: "Gemini Helium xhigh",  cost: 0.83, rate: 52 }
+];
+const BASE = PRESETS[1];
+const $ = id => document.getElementById(id);
+const state = { cost: BASE.cost, rate: BASE.rate, tasks: 100 };
+const LIMITS = { cost: [0.01, 1e6], rate: [1, 100], tasks: [1, 1e9] };
+
+const money = n => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const count = n => n.toLocaleString("en-US", { maximumFractionDigits: 1 });
+
+function calc(cost, rate, tasks) {
+  const p = rate / 100;
+  return { perReliable: cost / p, spend: cost * tasks, completions: tasks * p };
+}
+
+function verdict(now, base, match) {
+  const isBase = state.cost === BASE.cost && state.rate === BASE.rate;
+  if (isBase) {
+    return ["This is the Helium high baseline.",
+      money(base.perReliable) + " per reliable completion. Pick another preset or change the inputs to compare."];
+  }
+  const who = match ? match.name : "Your demo inputs";
+  const pct = (now.perReliable / base.perReliable - 1) * 100;
+  const dSpend = now.spend - base.spend;
+  const dDone = now.completions - base.completions;
+  const eps = 1e-9;
+
+  let headline;
+  if (Math.abs(pct) < 0.05) headline = who + ": about the same cost per reliable completion as Helium high.";
+  else headline = who + ": " + Math.abs(pct).toFixed(1) + "% " + (pct > 0 ? "more expensive" : "cheaper") +
+    " per reliable completion than Helium high.";
+
+  const spendText = Math.abs(dSpend) < 0.005 ? "the same daily spend" :
+    money(Math.abs(dSpend)) + (dSpend > 0 ? " more" : " less") + " per day";
+  const doneText = Math.abs(dDone) < eps ? "the same number of reliable completions" :
+    count(Math.abs(dDone)) + (dDone > 0 ? " more" : " fewer") + " reliable completions";
+  let detail = money(now.perReliable) + " vs " + money(base.perReliable) + ". At " + count(state.tasks) +
+    " tasks/day: " + spendText + ", " + doneText + ".";
+
+  if (dSpend > 0.005 && dDone > eps) {
+    detail += " Each extra reliable completion costs " + money(dSpend / dDone) +
+      ". Worth it only if one is worth more than that to you.";
+  } else if (dSpend >= -0.005 && dDone <= eps && (dSpend > 0.005 || dDone < -eps)) {
+    detail += " Stick with Helium high: this option is no better on either count.";
+  } else if (dSpend <= 0.005 && dDone >= -eps && (dSpend < -0.005 || dDone > eps)) {
+    detail += " This beats Helium high: no worse on either count.";
+  } else if (dSpend < -0.005 && dDone < -eps) {
+    detail += " You save money but complete fewer tasks reliably.";
+  }
+  return [headline, detail];
+}
+
+function render() {
+  const match = PRESETS.find(p => p.cost === state.cost && p.rate === state.rate);
+  const now = calc(state.cost, state.rate, state.tasks);
+  const base = calc(BASE.cost, BASE.rate, state.tasks);
+
+  $("perReliable").textContent = money(now.perReliable);
+  $("spend").textContent = money(now.spend);
+  $("completions").textContent = count(now.completions);
+
+  for (const b of $("presets").children) b.setAttribute("aria-pressed", String(!!match && b.dataset.id === match.id));
+
+  // A value is "published" only while both cost and rate match one preset.
+  for (const id of ["costTag", "rateTag"]) {
+    $(id).textContent = match ? "Published benchmark data" : "Demo input";
+    $(id).classList.toggle("published", !!match);
+  }
+
+  const [headline, detail] = verdict(now, base, match);
+  const strong = document.createElement("strong");
+  strong.textContent = headline;
+  $("verdict").replaceChildren(strong, detail);
+}
+
+// Copy state into the controls, leaving the one being typed in alone.
+function sync(skip) {
+  for (const key of ["cost", "rate", "tasks"]) {
+    for (const el of [$(key), $(key + "Range")]) if (el !== skip) el.value = state[key];
+  }
+}
+
+for (const key of ["cost", "rate", "tasks"]) {
+  for (const el of [$(key), $(key + "Range")]) {
+    el.addEventListener("input", () => {
+      const v = parseFloat(el.value);
+      const [lo, hi] = LIMITS[key];
+      if (!(v >= lo && v <= hi)) return; // ignore blank or out-of-range typing
+      state[key] = v;
+      sync(el);
+      render();
+    });
+  }
+  $(key).addEventListener("change", () => { sync(); render(); }); // restore last valid value
+}
+
+for (const p of PRESETS) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.dataset.id = p.id;
+  const name = document.createElement("strong");
+  name.textContent = p.name;
+  const info = document.createElement("span");
+  info.textContent = p.rate + "% pass-all-5 · " + money(p.cost) + " per attempt";
+  b.append(name, info);
+  b.addEventListener("click", () => { state.cost = p.cost; state.rate = p.rate; sync(); render(); });
+  $("presets").append(b);
+}
+
+sync();
+render();
+</script>
+</body>
+</html>
